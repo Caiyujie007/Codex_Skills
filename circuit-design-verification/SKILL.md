@@ -1,202 +1,51 @@
 ---
 name: circuit-design-verification
-description: General digital circuit and RTL design/verification workflow for any EDA toolchain. Use for RTL design discipline, reusable primitive/library selection, synthesis/lint sanity checks, simulation timeout policy, deadlock diagnosis, TB-vs-RTL responsibility decisions, waveform evidence review, and per-test waveform organization; tool-independent across Vivado, VCS, DC, Verdi, and similar tools.
+description: "Use for digital RTL design, implementation, refactoring, code review, verification and waveform debug in any EDA flow. 新写、修改、重构或评审可综合 RTL 时，在写代码前应用传统 Verilog 编码规范。也适用于按既定方案改电路、加 FIFO、改仲裁或流水、分析握手反压、性能空泡与死锁、设计用例和定位 RTL/TB 问题。纯工具安装、文档排版、Git 操作无需启用。"
 ---
 
-# Circuit Design And Verification
+# 数字电路设计与验证
 
-## Core Rule
+先看用户要解决的电路问题和当前任务边界。用户已经确认的方案直接沿用。工具类 Skill 负责运行方法，本 Skill 负责电路行为、RTL 写法和验证判据。使用远程桌面、商业工具或开源工具时同样适用。
 
-Treat RTL verification as a chain of evidence:
+## 按任务选用
 
-```text
-RTL intent -> synthesis/lint sanity -> simulation with bounded timeout -> waveform evidence -> logs/scoreboard
-```
+| 当前任务 | 做到什么程度 |
+| --- | --- |
+| 解释电路、讨论方案 | 从目标版本和实际例化追踪信号，说明谁保存状态、何时推进、谁会等待。区分当前行为、设计建议和待确认项。只讨论时不改文件。 |
+| 评审 RTL | 阅读[手写 RTL 规范](references/rtl-style.md)。优先给出有位置、触发条件和后果的功能问题，再列时序风险、风格建议和未覆盖项。 |
+| 新增、修改、优化、迁移 RTL | **在第一次写 RTL 前阅读[手写 RTL 规范](references/rtl-style.md)**。按[验证与定位](references/verification.md)选择判据。迁移或性能对比先保留可复跑的原版和基线，改完再核对。小补丁和接续前一轮的实现也适用。 |
+| 设计用例、跑仿真、查波形或性能 | 按[验证与定位](references/verification.md)选取相关检查。先定位失配，确定要改 RTL 时再走上面的实现路径。 |
 
-Do not accept a design only because a simulation log says PASS. A passing result must also be visible in waveform evidence, protocol monitors, assertions, or an independently parsed trace.
+从讨论切换到实现时重新核对任务类型。已读且仍在上下文中的规范可直接沿用。只读分析和局部改动不必机械地跑完整流程。
 
-## Confirm Design Intent Before RTL Changes
+## 先确定行为边界
 
-Before changing RTL for protocol behavior, deadlock, flow control, arbitration, ordering, or back-pressure problems, first clarify the intended hardware behavior with the designer.
+1. 从实际 top、filelist、宏、参数覆盖及依赖版本确认生效路径。查看邻近手写模块和现有 TB。区分本地副本、集成版本和实验分支。
+2. 明确本次要改变的行为和必须保留的行为。沿着一笔操作找出接受、占用、执行、完成、返回、释放的事件。两个事件可以不同拍，也可能同拍。
+3. 按协议核实合法输入、采样沿、反压方、顺序范围、复位和前进条件。涉及协议或死锁时先对齐真实场景。只有缺失的决定会改变外部行为、数据安全或兼容性，且从现有依据无法确定时才向用户确认。不要重复询问已有结论。
 
-Do not start writing RTL until the design intent is agreed:
+## 手写 RTL 的底线
 
-- real use case and legal operating scenarios
-- interface contract and sampling phase
-- which side may stall, throttle, retry, or drop
-- forward-progress and completion conditions
-- invariants that must never be violated
-- whether the observed issue is a design problem or a testbench problem
+- 新增可综合 RTL 使用 **`.v` 和传统 Verilog**，默认兼容 Verilog-2001，禁止引入 SystemVerilog 语法。混合编译、周围已有 `.sv`、TB 使用 UVM 都不改变这条约定。已有工程的兼容边界和迁移方式见编码规范。
+- 用 `wire`、`reg`、`assign`、`always @(*)` 和时序块直接表达电路。少用 `function` 和过程式 `for`，只在确实需要或显著简化表达时使用。让控制优先级、寄存器使能、数据选择和位宽都能直接检查。
+- 只对外暴露集成者需要独立决定的参数。内部字段、固定编码、派生位宽和阈值用 `localparam`。局部修复不顺手改接口、换整套命名、调整无关时序或重排全文件。
 
-After the designer confirms the intended behavior or provides the modification method, implement the RTL according to that agreed direction.
+## 做设计时看实际硬件
 
-## Reuse Proven Design Units
+**优先复用。** 先找项目现有 FIFO、regslice、RAM wrapper、仲裁器、同步器和时钟单元。核对接口、深度、透传、延迟、同拍读写和复位语义后复用。功能有差异时先说明差异。特别是 CDC、复位跨域、门控和时钟切换，优先使用项目已验证的结构，避免随手用普通逻辑替代。
 
-When the designer or project provides a lower-level design unit library, prefer those units over creating a new module with similar behavior.
+**时钟与复位。** 普通同步设计在上升沿以非阻塞赋值更新。按项目约定处理同步或异步复位及释放。复位优先覆盖有效位、所有权、指针和控制状态。省掉数据复位前检查无效周期是否可见。除明确的复位协议外，不把 reset 直接接入普通组合仲裁、地址、数据或 ready/valid。不要用下降沿掩盖 TB 竞争。
 
-If the function you need is basically equivalent to a provided proven design unit, use the provided unit. Do not hand-roll similar logic merely because the behavior looks simple or can be written quickly. A small custom replacement still creates new verification, reset, handshake, timing, and maintenance risk.
+**握手与归属。** 对 ready/valid 接口，以采样沿的 `valid && ready` 定义一次传输。按协议在停顿时保持请求、负载和归属。插流水要一起处理数据、控制和反压，不能单独给其中一项打一拍。优先用握手型寄存器片或 FIFO。若反压延迟返回，核算还能涌入多少拍、由谁接住。没有 ready 的返回口需在发请求前保证接收空间。
 
-Examples include:
+**时钟域。** 区分稳定单比特、窄脉冲、多比特数据和连续数据流。检查脉冲是否会漏采、数据在目标域是否一致、复位释放是否产生假事件。逐位同步不能保证多比特字的一致性。
 
-- handshake or pipeline register slices
-- synchronous or asynchronous FIFOs
-- CDC synchronizers
-- pulse/toggle synchronizers
-- reset synchronizers
-- clock gating or clock mux cells
-- vendor or project-approved RAM wrappers
+**资源与时序。** 先理清读写端口和数据选择点，再决定共享还是复制。检查宽 MUX 级数、扇出、优先链、可变移位、动态索引、重复运算及跨模块 ready 回路。大存储核对端口、写掩码、同步读延迟、同址读写和推断结果。用寄存器切路径时同步检查延迟、吞吐、容量和原有顺序。
 
-This is especially important for asynchronous logic, clock-domain crossing, reset crossing, and clock circuitry. Do not hand-roll these blocks unless the project explicitly lacks an appropriate primitive or the user asks for a new reusable primitive to be designed and verified.
+**并发与前进。** 明确每个资源是全局共享、按源独立还是按 ID 分配。分开看选择权、实际握手、锁定和释放。检查同时申请与释放、队满仍要接收的响应、重用 ID 时晚到的结果。分析死锁需给出合法激励、资源依赖和能否打破等待的事件。性能比较需区分事务、拍和有效字节。
 
-## Synchronous Clocking Discipline
+## 交付前回看改动
 
-For ordinary synchronous RTL, rising-edge registers with nonblocking assignments are the baseline expectation, not a handshake-specific rule.
-
-Unless the designer explicitly specifies a falling-edge scheme:
-
-- do not use falling-edge logic to avoid RTL or testbench race concerns
-- drive sequential RTL registers on `posedge clk`
-- use nonblocking assignments for sequential logic
-- sample DUT interface signals in the testbench on `posedge clk`
-
-This is the normal synchronous design contract. If a race is suspected, first make the producer, consumer, and TB sampling phase follow the same rising-edge contract instead of moving stimulus or sampling to `negedge clk`.
-
-## Reset Usage Discipline
-
-For ordinary synchronous RTL, keep reset signals out of normal combinational datapath, arbitration, routing, and handshake expressions unless the designer explicitly requires reset to participate in that logic.
-
-Reset signals should normally appear only in:
-
-- module ports
-- sequential block sensitivity lists
-- reset branches inside sequential blocks
-- reset synchronizer or reset-control circuitry
-- comments or documentation
-
-Avoid using reset directly in:
-
-- `assign` statements
-- `always_comb` logic
-- combinational functions
-- normal valid/ready, request/accept, arbitration, routing, or datapath decisions
-
-If an output must have a known reset-time value, prefer deriving it from correctly reset registers or from a reset-controlled registered enable. Do not gate ordinary combinational outputs with reset just to force a reset-time value, unless that behavior is part of the intended reset architecture and has been confirmed by the designer.
-
-## Handshake Interface Pipelining
-
-For valid/ready-style handshake interfaces, treat `valid`, `ready`, and payload/control signals as one protocol bundle.
-
-Do not add ordinary DFF stages to only `valid`, only `ready`, or only payload/control fields. Partial pipelining can phase-misalign the bundle and cause the interface to accept, drop, or duplicate transfers incorrectly.
-
-If a handshake interface needs pipelining for timing, use the project-approved register slice, skid buffer, FIFO, or equivalent handshake-aware primitive so the handshake and payload/control signals remain protocol-aligned.
-
-## Before Simulation
-
-After an RTL change, run synthesis, lint, elaboration checks, or the closest available tool sanity pass before relying on functional simulation.
-
-At minimum check:
-
-- no errors
-- no critical warnings
-- no combinational loop / latch / multi-driver warnings
-- clocks and resets are understood by the tool
-- expected timing constraints exist for the checked top
-
-If synthesis or lint reports a combinational loop or critical structural warning, stop before spending time on simulation. Preserve the report location, explain the suspected root cause to the designer, and discuss the intended fix. Do not hard-patch RTL just to remove the warning. Apply RTL changes only after the designer provides or approves the modification method.
-
-## Timeout Discipline
-
-Every testbench must have a timeout or watchdog.
-
-Choose the timeout from the expected case length:
-
-- estimate the normal completion cycles for the case
-- add a modest margin for flow-control throttling, arbitration, or randomized stalls
-- avoid very large timeouts that waste time when the design is deadlocked
-
-When a timeout fires, do not keep waiting. Preserve the log and waveform, then debug the last meaningful protocol activity.
-
-## TB Bug Or RTL Bug
-
-When simulation fails, decide whether the failure is a design problem or a testbench problem before changing code.
-
-Use this distinction:
-
-- If the real hardware use case requires the behavior, the RTL must support it.
-- If the TB is driving illegal protocol, sampling the wrong phase, or assuming behavior outside the spec, fix the TB.
-- Do not modify the TB to “make the waveform pass” when it is exposing a real RTL flaw.
-- Do not modify RTL to satisfy an unrealistic TB scenario that cannot happen in the intended system.
-
-For deadlock-like problems, first write down the intended real use case, the legal producer/consumer behavior, and which side is allowed to stall or throttle. Then debug the smallest waveform window that shows forward progress stopping.
-
-## Simulation Evidence
-
-For each test item, run an independent simulation and save independent artifacts:
-
-```text
-case_name/
-  sim.log
-  waveform database or dump
-  waveform view/config file
-  optional parsed-check log
-```
-
-Prefer one verification goal per case. A single “run everything” simulation with only one large waveform is hard to review later.
-
-For every case, define:
-
-- what behavior the case proves
-- expected transaction/order/count/end condition
-- which waveforms are worth observing first
-- what monitor/assertion/checker proves the case
-
-## Waveform Review
-
-Waveforms should be human-readable.
-
-Treat waveform view/configuration files as verification handoff artifacts, not merely generated side files. After generating them, inspect the default view or the configuration text enough to confirm that a designer can quickly understand the protocol behavior. File existence alone is not enough.
-
-Add the important signals to a waveform configuration before handing off the case:
-
-- group signals by logical block, interface, agent, channel, or transaction
-- use clear group names such as `Block00`, `InputSide`, `OutputSide`, `FlowControl`, `Status`
-- avoid anonymous names such as `[0]`, `[1]`, `[2]` when a human needs to read them
-- show the interface contract first: timing references, transfer qualifiers, data/control fields, transaction context, flow-control or status indicators, and error indicators
-- hide internal implementation details unless they are needed for the current debug question
-
-Use full wave databases for manual debug and smaller textual dumps for automated checkers when available.
-
-## Checker Strategy
-
-A good checker verifies invariants, not just final counts.
-
-Examples:
-
-- accepted transfers happen only when the interface contract allows them
-- transaction framing, start/end markers, or command phases follow the specification
-- flow-control counters, grants, or ownership indicators are legal and conserved
-- observed data, control, ordering, and completion behavior match the intended case
-- stalls, retries, or throttling do not corrupt accepted state
-- illegal initiators, commands, or access modes are rejected or flagged as specified
-
-If a checker reads waveform artifacts directly, keep the queried signal set small and stable. Use the tool-native full waveform database separately for manual inspection.
-
-## Reporting
-
-When reporting results, say exactly:
-
-- which structural check or synthesis was run
-- whether critical warnings or combinational loops exist
-- after every RTL change that reaches synthesis, report resource usage in a compact table using the resource categories the designer cares about
-- which simulation cases were run
-- where the waveform files are
-- what each case proves
-- which waveform signals/groups should be inspected
-- whether waveform/checker evidence agrees with the log
-
-Use this generic shape when the project has no stricter reporting format:
-
-| Resource | Estimation |
-|---|---:|
-| resource category 1 | value |
-| resource category 2 | value |
+- **读一次 diff。** 逐项核对新增状态由谁写、何时保持、同拍多事件谁优先。审查 `function`、循环、位宽、复位、组合路径和是否引入 SV。检查真实 filelist 和例化是否覆盖变更。
+- **分别证明。** 独立检查设计语言和结构，再用原有环境验证行为。SV 模式下跑通 TB 不能证明设计符合 Verilog。纯风格迁移保留逐拍行为，性能优化按协议比较事务，并单独量化周期变化。
+- **按证据汇报。** 说明改动、检查范围、实际结果、关键证据和剩余风险。没有运行的项目标明未执行，不能从单例、日志末行或静态分析推断整体验证通过。保留必要的本地证据，避免把仿真产物、调试脚本或无关文件混入交付。

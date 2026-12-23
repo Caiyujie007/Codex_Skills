@@ -16,7 +16,9 @@
 
 | Skill | 主要用途 | 它教会 Codex 什么 |
 |---|---|---|
-| [`circuit-design-verification`](./circuit-design-verification/SKILL.md) | 通用 RTL 设计与验证方法 | 把 RTL 验证当成证据链：设计意图、lint/综合检查、有 timeout 的仿真、波形证据、checker/scoreboard 要互相对得上。遇到协议、死锁、仲裁、backpressure 问题时，先确认真实硬件场景和接口契约，再决定改 RTL 还是改 TB。 |
+| [`circuit-design-verification`](./circuit-design-verification/SKILL.md) | RTL 设计、编码、评审与验证 | 按[手写 RTL 规范](./circuit-design-verification/references/rtl-style.md)编写传统 Verilog，检查握手、资源归属、位宽和时序。按[验证与定位](./circuit-design-verification/references/verification.md)区分语言检查、结构检查和功能仿真，分析吞吐、公平性及死锁。 |
+| [`exceed-project-workflow`](./exceed-project-workflow/SKILL.md) | Exceed TurboX 远端项目操作 | 在已打开的工作区核对终端、项目路径及命令回显。按授权范围读取或修改源码，结合图像核验确认执行结果。 |
+| [`image-fact-extraction-verification`](./image-fact-extraction-verification/SKILL.md) | 截图、扫描件和表格的内容提取与核验 | 对照原始图像区域和多次 OCR 结果，保留标识符、位域、单位与前导零，标注无法确认的字段。 |
 | [`vivado-workflow`](./vivado-workflow/SKILL.md) | Vivado project-mode 综合、xsim 仿真、WDB/WCFG 波形交付 | 不只是会敲 `xvlog/xelab/xsim`，而是要保留一个可打开的 Vivado project，生成 DRC、timing、utilization、methodology 报告，并把 WDB/WCFG 做成可以回看的验证证据。 |
 | [`rtl-open-tools-flow`](./rtl-open-tools-flow/SKILL.md) | Verilator/Yosys/Icarus/GTKWave 的开源 RTL 检查与仿真流程 | 用轻量工具搭一条可复现的本地验证链：Verilator 抓语法和高风险 warning，Yosys 查结构问题，Icarus 跑独立 case，GTKWave/VCD/GTKW/open_wave.command 留给后续复查。 |
 | [`hardware-html-documentation`](./hardware-html-documentation/SKILL.md) | 面向硬件设计的自包含 HTML 文档 | 文档先讲 mental model，再讲接口、拓扑、握手、RTL 映射，最后讲验证 case 和波形证据。图和动画要像工程图，不是装饰图；每根线、每个箭头、每个验证 artifact 都要能解释清楚。 |
@@ -64,10 +66,20 @@ project/
       scripts/
 ```
 
+安装时保留整个 Skill 目录，包括对应的 `references/`、`scripts/` 和 `agents/`。使用 `exceed-project-workflow` 时，把它依赖的 `image-fact-extraction-verification` 一起放在同一级目录下。
+
 使用时可以在需求里直接点名：
 
 ```text
 使用 circuit-design-verification 和 rtl-open-tools-flow，帮我给这个 RTL 跑一轮开源工具仿真，并保留波形证据。
+```
+
+```text
+使用 exceed-project-workflow，在已打开的 Exceed 项目里核对读请求和返回数据的握手时序。只读源码，列出关键文件和行号。
+```
+
+```text
+使用 image-fact-extraction-verification，从这张寄存器截图提取字段名、位段和复位值，把看不清的部分标为待确认。
 ```
 
 ```text
@@ -108,7 +120,11 @@ project/
 circuit-design-verification
 ```
 
-它负责设计和验证判断：接口语义、stall 行为、reset 纪律、valid/ready 是否配套、TB 和 RTL 谁错、timeout 怎么设、waveform 该怎么看。
+新写的可综合 RTL 默认用 `.v` 和 Verilog-2001。已有的 SystemVerilog/UVM 测试环境可以保留。先单独检查设计语言，再用原环境验证功能，避免混合编译掩盖 RTL 引入的 SV 语法。
+
+要让项目里的 RTL 任务持续应用这套规范，可以在项目的 `AGENTS.md` 中加入下面的规则。
+
+> 新增、修改、重构或评审可综合 RTL 前，先阅读并应用 `circuit-design-verification`。接续已有实现或使用 EDA 工具时同样适用。
 
 如果要跑 Vivado，就叠加：
 
@@ -148,7 +164,16 @@ hardware-html-documentation
 .
 ├── README.md
 ├── circuit-design-verification/
-│   └── SKILL.md
+│   ├── SKILL.md
+│   └── references/
+├── exceed-project-workflow/
+│   ├── SKILL.md
+│   ├── agents/
+│   └── references/
+├── image-fact-extraction-verification/
+│   ├── SKILL.md
+│   ├── references/
+│   └── scripts/
 ├── vivado-workflow/
 │   └── SKILL.md
 ├── rtl-open-tools-flow/
@@ -158,6 +183,8 @@ hardware-html-documentation
 │   └── scripts/
 ├── drawio/
 │   ├── SKILL.md
+│   ├── assets/
+│   ├── evals/
 │   ├── references/
 │   ├── scripts/
 │   └── styles/
